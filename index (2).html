@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>CUERT x L'Oréal Check-In</title>
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; margin: 0; padding: 16px; background: #f4f6f8; color: #222; }
+    .container { max-width: 480px; margin: auto; }
+    h2 { text-align: center; margin: 0 0 14px; font-size: 20px; }
+    .card { background: #fff; border-radius: 12px; padding: 16px; margin-bottom: 14px; box-shadow: 0 2px 8px rgba(0,0,0,0.06); }
+    label { font-weight: 600; font-size: 14px; display: block; margin-bottom: 6px; }
+    select, input[type="text"] { width: 100%; padding: 11px; border: 1px solid #ccc; border-radius: 8px; font-size: 15px; box-sizing: border-box; }
+    .search-row { display: flex; gap: 8px; margin-top: 8px; }
+    button { display: block; text-align: center; padding: 13px 16px; border: none; border-radius: 8px; font-size: 15px; font-weight: 600; cursor: pointer; box-sizing: border-box; }
+    .btn-primary { background: #111; color: #fff; }
+    .btn-scan { background: #2563eb; color: #fff; width: 100%; }
+    .btn-stop { background: #dc2626; color: #fff; width: 100%; margin-top: 10px; }
+    .btn-confirm { background: #16a34a; color: #fff; width: 100%; margin-top: 12px; font-size: 16px; padding: 14px; }
+    .btn-override { background: #d97706; color: #fff; width: 100%; margin-top: 12px; font-size: 15px; padding: 13px; }
+    .btn-reset { background: #e5e7eb; color: #111; width: 100%; margin-top: 8px; }
+    .tip { font-size: 12px; color: #666; text-align: center; margin: 10px 0 0; }
+    #reader { width: 100%; margin-top: 10px; border-radius: 8px; overflow: hidden; display: none; }
+    #result { display: none; border-radius: 12px; padding: 16px; margin-bottom: 14px; }
+    .res-green { background: #dcfce7; border: 2px solid #16a34a; color: #14532d; }
+    .res-yellow { background: #fef9c3; border: 2px solid #ca8a04; color: #713f12; }
+    .res-red { background: #fee2e2; border: 2px solid #dc2626; color: #7f1d1d; }
+    .badge { display: inline-block; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; margin-bottom: 8px; background: rgba(0,0,0,0.08); }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h2>CUERT x L'Oréal Check-In</h2>
+
+    <div class="card">
+      <label for="slotSelect">Current Session Slot</label>
+      <select id="slotSelect" onchange="saveSlot()">
+        <option value="12:00 – 1:00 pm">12:00 – 1:00 pm</option>
+        <option value="1:00 – 2:00 pm">1:00 – 2:00 pm</option>
+        <option value="ALL">All Slots (No Slot Restriction)</option>
+      </select>
+    </div>
+
+    <div id="result"></div>
+
+    <div class="card">
+      <button id="scanBtn" class="btn-scan" onclick="toggleScanner()">📷 Open Live QR Scanner</button>
+      <div id="reader"></div>
+      <p class="tip">You can also scan tickets with your regular iPhone / Android Camera.</p>
+    </div>
+
+    <div class="card">
+      <label for="manualInput">Manual Search (ID Number, Name, or Phone)</label>
+      <div class="search-row">
+        <input type="text" id="manualInput" placeholder="e.g. 1001, Ahmed, or 010..." onkeydown="if(event.key==='Enter') manualSearch()">
+        <button class="btn-primary" onclick="manualSearch()">Find</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const API_URL = "https://script.google.com/macros/s/AKfycbyKyaJV6GQ19kQwjjWRegje7OP77pnXITP2G1NY3x72LnR0xTC6X4Rrq2rs31M-xdVt/exec";
+    let html5QrCode = null;
+    let isScanning = false;
+    let currentQuery = "";
+
+    window.onload = function() {
+      const savedSlot = localStorage.getItem('loreal_slot');
+      if (savedSlot) {
+        document.getElementById('slotSelect').value = savedSlot;
+      }
+      const params = new URLSearchParams(window.location.search);
+      const scannedId = params.get('id');
+      if (scannedId) {
+        lookup(scannedId);
+      }
+    };
+
+    function saveSlot() {
+      const slot = document.getElementById('slotSelect').value;
+      localStorage.setItem('loreal_slot', slot);
+      if (currentQuery) {
+        lookup(currentQuery);
+      }
+    }
+
+    function escapeHtml(str) {
+      return String(str || '').replace(/[&<>"']/g, m => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      }[m]));
+    }
+
+    function extractIdFromQR(text) {
+      try {
+        const url = new URL(text);
+        const id = url.searchParams.get('id');
+        if (id) return id;
+      } catch (e) {}
+      return text.trim();
+    }
+
+    async function toggleScanner() {
+      const btn = document.getElementById('scanBtn');
+      const readerEl = document.getElementById('reader');
+
+      if (isScanning) {
+        await stopScanner();
+        return;
+      }
+
+      readerEl.style.display = 'block';
+      btn.textContent = 'Stop Camera';
+      btn.className = 'btn-stop';
+      isScanning = true;
+
+      html5QrCode = new Html5Qrcode("reader");
+      try {
+        await html5QrCode.start(
+          { facingMode: "environment" },
+          { fps: 10, qrbox: { width: 240, height: 240 } },
+          (decodedText) => {
+            const id = extractIdFromQR(decodedText);
+            stopScanner();
+            lookup(id);
+          }
+        );
+      } catch (err) {
+        isScanning = false;
+        readerEl.style.display = 'none';
+        btn.textContent = '📷 Open Live QR Scanner';
+        btn.className = 'btn-scan';
+        alert("Camera access was denied or unavailable. You can still use your phone's regular Camera app or Manual Search.");
+      }
+    }
+
+    async function stopScanner() {
+      const btn = document.getElementById('scanBtn');
+      const readerEl = document.getElementById('reader');
+      if (html5QrCode && isScanning) {
+        try {
+          await html5QrCode.stop();
+          html5QrCode.clear();
+        } catch (e) {}
+      }
+      isScanning = false;
+      readerEl.style.display = 'none';
+      btn.textContent = '📷 Open Live QR Scanner';
+      btn.className = 'btn-scan';
+    }
+
+    function manualSearch() {
+      const val = document.getElementById('manualInput').value.trim();
+      if (!val) return;
+      lookup(val);
+    }
+
+    async function lookup(query) {
+      currentQuery = query;
+      const slot = document.getElementById('slotSelect').value;
+      const resBox = document.getElementById('result');
+      resBox.style.display = 'block';
+      resBox.className = 'card';
+      resBox.innerHTML = 'Checking...';
+
+      try {
+        const url = `${API_URL}?action=lookup&q=${encodeURIComponent(query)}&slot=${encodeURIComponent(slot)}`;
+        const response = await fetch(url, { credentials: 'omit' });
+        const data = await response.json();
+        showResult(data);
+      } catch (err) {
+        resBox.className = 'res-red';
+        resBox.innerHTML = `
+          <div class="badge">CONNECTION ERROR</div>
+          <p style="margin:4px 0;">Could not reach the Google Sheet. Check your internet connection and try again.</p>
+          <button class="btn-reset" onclick="resetScan()">Close</button>
+        `;
+      }
+    }
+
+    function showResult(res) {
+      const box = document.getElementById('result');
+      const currentSlot = document.getElementById('slotSelect').value;
+      box.style.display = 'block';
+
+      if (res.status === 'MULTIPLE') {
+        box.className = 'card';
+        const listHtml = res.students.map(s => {
+          const target = encodeURIComponent(s.regId || s.email);
+          const badge = s.checkIn ? '✅ Checked In' : escapeHtml(s.slot);
+          return `
+            <button class="btn-reset" style="text-align:left; margin-top:8px; padding:12px;" onclick="lookup(decodeURIComponent('${target}'))">
+              <strong>${escapeHtml(s.name)}</strong><br>
+              <span style="font-size:12px; color:#555;">${escapeHtml(s.regId || 'No ID')} • ${badge}</span>
+            </button>
+          `;
+        }).join('');
+
+        box.innerHTML = `
+          <div class="badge">MULTIPLE MATCHES (${res.students.length})</div>
+          <p style="margin:4px 0 8px; font-size:13px;">Tap the right student:</p>
+          ${listHtml}
+          <button class="btn-reset" style="margin-top:12px; background:#fee2e2; color:#7f1d1d;" onclick="resetScan()">Cancel</button>
+        `;
+      } else if (res.status === 'VALID') {
+        const s = res.student;
+        box.className = 'res-green';
+        box.innerHTML = `
+          <div class="badge">VALID FOR THIS SLOT</div>
+          <h3 style="margin:4px 0;">${escapeHtml(s.name)}</h3>
+          <p style="margin:4px 0;"><strong>ID:</strong> ${escapeHtml(s.regId)} | <strong>Slot:</strong> ${escapeHtml(s.slot)}</p>
+          <p style="margin:4px 0; font-size:13px;">${escapeHtml(s.dept)} – ${escapeHtml(s.year)}</p>
+          <button class="btn-confirm" onclick="doCheckIn(${s.rowNum}, '')">Confirm Check-In</button>
+          <button class="btn-reset" onclick="resetScan()">Cancel</button>
+        `;
+      } else if (res.status === 'ALREADY_CHECKED_IN') {
+        const s = res.student;
+        box.className = 'res-yellow';
+        box.innerHTML = `
+          <div class="badge">ALREADY CHECKED IN</div>
+          <h3 style="margin:4px 0;">${escapeHtml(s.name)}</h3>
+          <p style="margin:4px 0;"><strong>Status:</strong> ${escapeHtml(s.checkIn)}</p>
+          <p style="margin:4px 0;"><strong>Slot:</strong> ${escapeHtml(s.slot)}</p>
+          <button class="btn-reset" onclick="resetScan()">Close</button>
+        `;
+      } else if (res.status === 'WRONG_SLOT') {
+        const s = res.student;
+        const safeSlot = encodeURIComponent(currentSlot);
+        box.className = 'res-red';
+        box.innerHTML = `
+          <div class="badge">WRONG TIME SLOT</div>
+          <h3 style="margin:4px 0;">${escapeHtml(s.name)}</h3>
+          <p style="margin:4px 0;">Registered for: <strong>${escapeHtml(s.slot)}</strong></p>
+          <p style="margin:4px 0; font-size:13px;">${escapeHtml(s.dept)} – ${escapeHtml(s.year)}</p>
+          <button class="btn-override" onclick="doCheckIn(${s.rowNum}, decodeURIComponent('${safeSlot}'))">Allow Check-In (${escapeHtml(currentSlot)})</button>
+          <button class="btn-reset" onclick="resetScan()">Close</button>
+        `;
+      } else {
+        box.className = 'res-red';
+        box.innerHTML = `
+          <div class="badge">NOT FOUND</div>
+          <p style="margin:4px 0;">${escapeHtml(res.message)}</p>
+          <button class="btn-reset" onclick="resetScan()">Close</button>
+        `;
+      }
+    }
+
+    async function doCheckIn(rowNum, overrideSlot) {
+      const box = document.getElementById('result');
+      box.innerHTML = 'Saving check-in...';
+      try {
+        let url = `${API_URL}?action=checkin&row=${encodeURIComponent(rowNum)}`;
+        if (overrideSlot) {
+          url += `&overrideSlot=${encodeURIComponent(overrideSlot)}`;
+        }
+        const response = await fetch(url, { credentials: 'omit' });
+        const res = await response.json();
+        box.className = res.success ? 'res-green' : 'res-yellow';
+        box.innerHTML = `
+          <h3 style="margin:4px 0;">${res.success ? 'Checked In!' : 'Notice'}</h3>
+          <p style="margin:4px 0;">${escapeHtml(res.message)}</p>
+          <button class="btn-reset" onclick="resetScan()">Done</button>
+        `;
+      } catch (err) {
+        box.className = 'res-red';
+        box.innerHTML = `
+          <div class="badge">ERROR</div>
+          <p style="margin:4px 0;">Failed to save check-in. Please try again.</p>
+          <button class="btn-reset" onclick="resetScan()">Close</button>
+        `;
+      }
+    }
+
+    function resetScan() {
+      currentQuery = "";
+      document.getElementById('result').style.display = 'none';
+      document.getElementById('manualInput').value = '';
+    }
+  </script>
+</body>
+</html>
