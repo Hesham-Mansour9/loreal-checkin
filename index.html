@@ -21,6 +21,7 @@
     .btn-override { background: #d97706; color: #fff; width: 100%; margin-top: 12px; font-size: 15px; padding: 13px; }
     .btn-giveaway { background: #7c3aed; color: #fff; width: 100%; margin-top: 12px; font-size: 16px; padding: 14px; }
     .btn-reset { background: #e5e7eb; color: #111; width: 100%; margin-top: 8px; }
+    .giveaway-done { margin-top: 12px; padding: 12px; border-radius: 8px; background: #fee2e2; border: 1px solid #dc2626; color: #7f1d1d; font-weight: 600; font-size: 14px; text-align: center; }
     .tip { font-size: 12px; color: #666; text-align: center; margin: 10px 0 0; }
     #reader { width: 100%; margin-top: 10px; border-radius: 8px; overflow: hidden; display: none; }
     #result { display: none; border-radius: 12px; padding: 16px; margin-bottom: 14px; }
@@ -29,7 +30,6 @@
     .res-red { background: #fee2e2; border: 2px solid #dc2626; color: #7f1d1d; }
     .res-purple { background: #f3e8ff; border: 2px solid #7c3aed; color: #4c1d95; }
     .badge { display: inline-block; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; margin-bottom: 8px; background: rgba(0,0,0,0.08); }
-    .giveaway-claimed { background: #fee2e2; border: 1.5px solid #dc2626; color: #991b1b; padding: 10px 12px; border-radius: 8px; margin-top: 12px; font-weight: 700; font-size: 14px; text-align: center; }
   </style>
 </head>
 <body>
@@ -191,7 +191,7 @@
         const listHtml = res.students.map(s => {
           const target = encodeURIComponent(s.regId || s.email);
           let badge = s.checkIn ? '✅ Checked In' : escapeHtml(s.slot);
-          if (s.giveaway) badge += ' • 🎁 Claimed';
+          if (s.giveaway) badge += ' • 🎁 Giveaway Taken';
           return `
             <button class="btn-reset" style="text-align:left; margin-top:8px; padding:12px;" onclick="lookup(decodeURIComponent('${target}'))">
               <strong>${escapeHtml(s.name)}</strong><br>
@@ -220,8 +220,8 @@
       } else if (res.status === 'ALREADY_CHECKED_IN') {
         const s = res.student;
         box.className = 'res-yellow';
-        const giveawaySection = s.giveaway
-          ? `<div class="giveaway-claimed">⛔ GIVEAWAY ALREADY CLAIMED<br><span style="font-weight:400; font-size:13px;">${escapeHtml(s.giveaway)}</span></div>`
+        const giveawayHtml = s.giveaway
+          ? `<div class="giveaway-done">🚫 GIVEAWAY ALREADY RECEIVED<br><span style="font-weight:400; font-size:13px;">${escapeHtml(s.giveaway)}</span></div>`
           : `<button class="btn-giveaway" onclick="doGiveaway(${s.rowNum})">🎁 Mark Giveaway Received</button>`;
 
         box.innerHTML = `
@@ -229,7 +229,7 @@
           <h3 style="margin:4px 0;">${escapeHtml(s.name)}</h3>
           <p style="margin:4px 0;"><strong>Status:</strong> ${escapeHtml(s.checkIn)}</p>
           <p style="margin:4px 0;"><strong>Slot:</strong> ${escapeHtml(s.slot)}</p>
-          ${giveawaySection}
+          ${giveawayHtml}
           <button class="btn-reset" onclick="resetScan()">Close</button>
         `;
       } else if (res.status === 'WRONG_SLOT') {
@@ -289,8 +289,8 @@
         const res = await response.json();
         box.className = res.success ? 'res-purple' : 'res-red';
         box.innerHTML = `
-          <div class="badge">${res.success ? 'GIVEAWAY CONFIRMED' : 'ALREADY CLAIMED'}</div>
-          <h3 style="margin:4px 0;">${res.success ? '🎁 Giveaway Recorded!' : '⛔ Duplicate Blocked'}</h3>
+          <div class="badge">${res.success ? 'GIVEAWAY RECORDED' : 'ALREADY TAKEN'}</div>
+          <h3 style="margin:4px 0;">${res.success ? '🎁 Giveaway Given!' : '🚫 Notice'}</h3>
           <p style="margin:4px 0;">${escapeHtml(res.message)}</p>
           <button class="btn-reset" onclick="resetScan()">Done</button>
         `;
